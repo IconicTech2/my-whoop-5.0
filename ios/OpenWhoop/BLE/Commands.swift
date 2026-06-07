@@ -41,6 +41,11 @@ public enum WhoopCommand: UInt8, CaseIterable {
     /// on-device: 2.1/s → 0/s, and it persists across reconnect.
     case sendR10R11Realtime    = 63
 
+    /// WHOOP 5.0 CLIENT_HELLO. First command sent after subscribing on a 5.0 device.
+    /// Payload must be [0x01]; seq is always 1 for this initial command.
+    /// cmd 145 (0x91) returns UNSUPPORTED on 4.0 hardware — use getHelloHarvard (35) there instead.
+    case getHello = 145
+
     // MARK: Alarm commands (confirmed for interoperability)
     /// Arm the strap's FIRMWARE alarm for a specific UTC time. The strap will buzz at that time
     /// even if the app is backgrounded or killed (event STRAP_DRIVEN_ALARM_EXECUTED=57).
@@ -84,6 +89,7 @@ public enum WhoopCommand: UInt8, CaseIterable {
         case .getAlarmTime:          return "Get Alarm Time"
         case .runAlarm:              return "Run Alarm"
         case .disableAlarm:          return "Disable Alarm"
+        case .getHello:              return "Get Hello (5.0)"
         }
     }
 
@@ -106,7 +112,7 @@ public enum WhoopCommand: UInt8, CaseIterable {
     /// COMMAND packet type byte (PacketType.COMMAND).
     static let commandType: UInt8 = 35
 
-    /// Build a complete, framed COMMAND packet ready to write to char 61080002.
+    /// Build a complete, framed COMMAND packet ready to write to char 61080002 (WHOOP 4.0).
     ///
     /// Layout (verified against whoomp's WhoopPacket.framed_packet):
     /// `[0xAA][len u16 LE][crc8(len bytes)][type=35][seq][cmd][payload...][crc32 LE]`
@@ -127,4 +133,22 @@ public enum WhoopCommand: UInt8, CaseIterable {
         ]
         return [0xAA] + lenBytes + [headerCRC] + inner + trailerBytes
     }
+
+    /// Build a complete, framed COMMAND packet ready to write to char fd4b0002 (WHOOP 5.0).
+    ///
+    /// 5.0 layout:
+    /// `[AA][01][declared_len u16 LE][00][01][CRC-16/Modbus of hdr 6B]`
+    /// `[inner zero-padded to 4B boundary][CRC-32 of padded inner]`
+    ///
+    /// Sensor-stream commands (toggleIMUMode, enableOpticalData, togglePersistentR20/R21) require
+    /// `[1, 1]` (on) or `[1, 0]` (off) payloads on 5.0 — the caller must supply the right payload.
+    public func frameV5(seq: UInt8, payload: [UInt8] = []) -> [UInt8] {
+        buildV5Frame(seq: seq, cmd: rawValue, payload: payload)
+    }
+
+    /// Pre-built CLIENT_HELLO frame for WHOOP 5.0 (cmd 145, seq 1, payload [0x01]).
+    /// Identical bytes every time — send this as the very first write after subscribing.
+    /// Reference: goose aa0108000001e67123019101363e5c8d
+    public static let clientHello5: [UInt8] =
+        WhoopCommand.getHello.frameV5(seq: 1, payload: [0x01])
 }

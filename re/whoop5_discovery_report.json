@@ -1,0 +1,282 @@
+{
+  "discovery_ts": "2026-05-30T12:46:00.031962+00:00",
+  "device_name": "WHOOP 5AM0241492",
+  "device_address": "DAEE19B6-FCFF-19DB-8651-FC4B07B9405D",
+  "gatt": {
+    "services": [
+      {
+        "uuid": "0000180d-0000-1000-8000-00805f9b34fb",
+        "description": "Heart Rate",
+        "characteristics": [
+          {
+            "uuid": "00002a37-0000-1000-8000-00805f9b34fb",
+            "description": "Heart Rate Measurement",
+            "properties": [
+              "notify"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "0000180a-0000-1000-8000-00805f9b34fb",
+        "description": "Device Information",
+        "characteristics": [
+          {
+            "uuid": "00002a29-0000-1000-8000-00805f9b34fb",
+            "description": "Manufacturer Name String",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "00002a24-0000-1000-8000-00805f9b34fb",
+            "description": "Model Number String",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "00002a25-0000-1000-8000-00805f9b34fb",
+            "description": "Serial Number String",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "00002a26-0000-1000-8000-00805f9b34fb",
+            "description": "Firmware Revision String",
+            "properties": [
+              "read"
+            ]
+          },
+          {
+            "uuid": "00002a27-0000-1000-8000-00805f9b34fb",
+            "description": "Hardware Revision String",
+            "properties": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "0000180f-0000-1000-8000-00805f9b34fb",
+        "description": "Battery Service",
+        "characteristics": [
+          {
+            "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+            "description": "Battery Level",
+            "properties": [
+              "read",
+              "notify"
+            ]
+          }
+        ]
+      },
+      {
+        "uuid": "fd4b0001-cce1-4033-93ce-002d5875f58a",
+        "description": "Unknown",
+        "characteristics": [
+          {
+            "uuid": "fd4b0002-cce1-4033-93ce-002d5875f58a",
+            "description": "Unknown",
+            "properties": [
+              "write-without-response",
+              "write"
+            ]
+          },
+          {
+            "uuid": "fd4b0003-cce1-4033-93ce-002d5875f58a",
+            "description": "Unknown",
+            "properties": [
+              "notify"
+            ]
+          },
+          {
+            "uuid": "fd4b0004-cce1-4033-93ce-002d5875f58a",
+            "description": "Unknown",
+            "properties": [
+              "notify"
+            ]
+          },
+          {
+            "uuid": "fd4b0005-cce1-4033-93ce-002d5875f58a",
+            "description": "Unknown",
+            "properties": [
+              "notify"
+            ]
+          },
+          {
+            "uuid": "fd4b0007-cce1-4033-93ce-002d5875f58a",
+            "description": "Unknown",
+            "properties": [
+              "notify"
+            ]
+          }
+        ]
+      }
+    ],
+    "has_whoop_custom_service": true,
+    "whoop_service_uuid": "fd4b0001-cce1-4033-93ce-002d5875f58a",
+    "extra_characteristics_in_whoop_service": []
+  },
+  "detected_generation_from_uuid": "5.0",
+  "bond": {
+    "triggered": true,
+    "bond_event_received": false
+  },
+  "standard_ble": {
+    "battery_pct": 80,
+    "manufacturer": "WHOOP Inc.",
+    "model_number": "MG",
+    "firmware_revision": "50.38.1.0",
+    "hardware_revision": "WS50_r00",
+    "serial_number": "5AM0241492"
+  },
+  "frame_format": {
+    "verified": false,
+    "same_as_4_0": false
+  },
+  "command_probe": {
+    "LINK_VALID": {
+      "cmd": 1,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_MAX_PROTOCOL_VERSION": {
+      "cmd": 2,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "REPORT_VERSION_INFO": {
+      "cmd": 7,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_CLOCK": {
+      "cmd": 11,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_BATTERY_LEVEL": {
+      "cmd": 26,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_DATA_RANGE": {
+      "cmd": 34,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_HELLO_HARVARD": {
+      "cmd": 35,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_ALARM_TIME": {
+      "cmd": 67,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_ADVERTISING_NAME_HARVARD": {
+      "cmd": 76,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_ALL_HAPTICS_PATTERN": {
+      "cmd": 80,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_BODY_LOCATION_AND_STATUS": {
+      "cmd": 84,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_EXTENDED_BATTERY_INFO": {
+      "cmd": 98,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_HELLO": {
+      "cmd": 145,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "GET_BATTERY_PACK_INFO": {
+      "cmd": 151,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "TOGGLE_PERSISTENT_R20_OFF": {
+      "cmd": 153,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    },
+    "TOGGLE_PERSISTENT_R21_OFF": {
+      "cmd": 154,
+      "status": "no_response",
+      "status_byte": null,
+      "payload_hex": "",
+      "ok": false
+    }
+  },
+  "feature_flags": {
+    "store": "feature_flags",
+    "count": null,
+    "keys": [],
+    "error": "start timeout"
+  },
+  "device_config": {
+    "store": "device_config",
+    "count": null,
+    "keys": [],
+    "error": "start timeout"
+  },
+  "passive_observation": {},
+  "raw_stream_observation": {},
+  "generation_assessment": {
+    "verdict": "ambiguous",
+    "score": 0,
+    "indicators_5x": [],
+    "indicators_4x": [],
+    "unknowns": [
+      "GET_HELLO gave: no_response",
+      "GET_BATTERY_PACK_INFO gave: no_response",
+      "TOGGLE_PERSISTENT_R20_OFF gave: no_response",
+      "TOGGLE_PERSISTENT_R21_OFF gave: no_response",
+      "GET_MAX_PROTOCOL_VERSION gave: no_response"
+    ]
+  },
+  "total_packets_captured": 0,
+  "all_type_counts": {}
+}

@@ -1,5 +1,22 @@
 import Foundation
 
+// MARK: - Generation helpers
+
+/// Which WHOOP hardware generation a frame or connection belongs to.
+public enum WhoopGeneration {
+    case gen4   // service fd4b0001 prefix → 4-byte header, CRC-8
+    case gen5   // service fd4b0001 prefix → 8-byte header, CRC-16/Modbus, 4-byte-aligned payload
+}
+
+/// Returns true when buf[1] == 0x01, which is the fixed marker byte in all 5.0 frames.
+/// 4.0 frames never produce 0x01 there (it is the low byte of declared length, minimum 7).
+@inline(__always)
+public func isV5Frame(_ buf: [UInt8]) -> Bool {
+    buf.count > 1 && buf[1] == 0x01
+}
+
+// MARK: - CRC8 (4.0 header)
+
 // CRC8 lookup table (poly 0x07). Ported verbatim from framing.py.
 private let crc8Table: [UInt8] = [
     0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D,
@@ -49,6 +66,55 @@ public func crc32(_ bytes: [UInt8]) -> UInt32 {
     return crc ^ 0xFFFFFFFF
 }
 
+// MARK: - CRC-16/Modbus (5.0 header, poly 0xA001, init 0xFFFF)
+
+public func crc16Modbus(_ bytes: [UInt8]) -> UInt16 {
+    var crc = UInt16(0xFFFF)
+    for byte in bytes {
+        crc ^= UInt16(byte)
+        for _ in 0..<8 {
+            crc = crc & 1 == 1 ? (crc >> 1) ^ 0xA001 : crc >> 1
+        }
+    }
+    return crc
+}
+
+// MARK: - 5.0 frame builder
+
+/// Build a complete WHOOP 5.0 COMMAND frame ready to write to characteristic fd4b0002.
+///
+/// 5.0 frame layout:
+///   [AA][01][declared_len u16 LE][00][01][CRC-16/Modbus of bytes 0-5]
+///   [inner zero-padded to 4-byte boundary][CRC-32 of padded inner]
+///
+/// inner = [pktType=35][seq][cmd][payload...]
+/// declared_len = len(padded inner) + 4
+public func buildV5Frame(seq: UInt8, cmd: UInt8, payload: [UInt8]) -> [UInt8] {
+    var inner: [UInt8] = [35, seq, cmd]   // pktType = COMMAND(35)
+    inner.append(contentsOf: payload)
+
+    let pad = inner.count % 4 == 0 ? 0 : 4 - inner.count % 4
+    if pad > 0 { inner.append(contentsOf: repeatElement(0, count: pad)) }
+
+    let declaredLen = UInt16(inner.count + 4)
+    var frame: [UInt8] = [
+        0xAA, 0x01,
+        UInt8(declaredLen & 0xFF), UInt8(declaredLen >> 8),
+        0x00, 0x01,
+    ]
+    let hdrCRC = crc16Modbus(frame)
+    frame.append(UInt8(hdrCRC & 0xFF))
+    frame.append(UInt8(hdrCRC >> 8))
+    frame.append(contentsOf: inner)
+
+    let c = crc32(inner)
+    frame.append(UInt8(c & 0xFF))
+    frame.append(UInt8((c >> 8) & 0xFF))
+    frame.append(UInt8((c >> 16) & 0xFF))
+    frame.append(UInt8((c >> 24) & 0xFF))
+    return frame
+}
+
 public struct FrameCheck: Equatable {
     public let ok: Bool
     public let length: Int?
@@ -74,21 +140,35 @@ private func u32le(_ bytes: [UInt8], _ off: Int) -> UInt32 {
 }
 
 /// Validate a complete frame envelope and both CRCs.
-/// Frame: [0xAA][len u16 LE][crc8(len)][...inner...][crc32 u32 LE], total = len + 4.
+/// Handles both 4.0 and 5.0 frame formats, detected from buf[1].
+///
+/// 4.0: [AA][len u16 LE][crc8(len)][inner][crc32]  total = len + 4
+/// 5.0: [AA][01][declared_len u16 LE][00][01][crc16(hdr 6B)][padded inner][crc32]  total = 8 + declared_len
 public func verifyFrame(_ frame: [UInt8]) -> FrameCheck {
-    if frame.count < 8 || frame[0] != 0xAA {
-        return FrameCheck(ok: false)
+    guard frame.count >= 8, frame[0] == 0xAA else { return FrameCheck(ok: false) }
+
+    if isV5Frame(frame) {
+        // 5.0 path
+        let declaredLen = u16le(frame, 2)
+        guard 8 + declaredLen <= frame.count else { return FrameCheck(ok: false) }
+        let hdrCRC16OK = crc16Modbus(Array(frame[0..<6])) == UInt16(u16le(frame, 6))
+        let innerEnd   = 8 + declaredLen - 4
+        let inner      = Array(frame[8..<innerEnd])
+        let crc32OK    = declaredLen >= 4 && crc32(inner) == u32le(frame, innerEnd)
+        return FrameCheck(ok: hdrCRC16OK && crc32OK, length: declaredLen,
+                          crc8OK: hdrCRC16OK, crc32OK: crc32OK)
+    } else {
+        // 4.0 path
+        let length  = u16le(frame, 1)
+        let crc8OK  = crc8([frame[1], frame[2]]) == frame[3]
+        var crc32OK: Bool? = nil
+        if 7 <= length && length + 4 <= frame.count {
+            let inner = Array(frame[4..<length])
+            crc32OK = crc32(inner) == u32le(frame, length)
+        }
+        return FrameCheck(ok: crc8OK && (crc32OK ?? false),
+                          length: length, crc8OK: crc8OK, crc32OK: crc32OK)
     }
-    let length = u16le(frame, 1)
-    let crc8OK = crc8([frame[1], frame[2]]) == frame[3]
-    var crc32OK: Bool? = nil
-    // length must cover at least the envelope's inner bytes (mirrors framing.py).
-    if 7 <= length && length + 4 <= frame.count {
-        let inner = Array(frame[4..<length])
-        crc32OK = crc32(inner) == u32le(frame, length)
-    }
-    let ok = crc8OK && (crc32OK ?? false)
-    return FrameCheck(ok: ok, length: length, crc8OK: crc8OK, crc32OK: crc32OK)
 }
 
 /// Reconstruct a complete frame from a bare payload (data == frame[7:]).
@@ -108,8 +188,10 @@ public func frameFromPayload(_ data: [UInt8], type: UInt8, seq: UInt8 = 0, cmd: 
 }
 
 /// Accumulate BLE notification fragments into complete frames.
-/// A complete frame is `length + 4` bytes where length = u16 LE at buf[1..3].
-/// Mirrors framing.py Reassembler.
+/// Handles both 4.0 and 5.0 frame formats, detected from buf[1].
+///
+/// 4.0: total = u16(buf[1..3]) + 4
+/// 5.0: buf[1] == 0x01, total = 8 + u16(buf[2..4])
 public final class Reassembler {
     private var buf: [UInt8] = []
 
@@ -123,17 +205,22 @@ public final class Reassembler {
                 buf.removeAll(keepingCapacity: true)
                 break
             }
-            if sof > 0 {
-                buf.removeFirst(sof)
+            if sof > 0 { buf.removeFirst(sof) }
+            if buf.count < 4 { break }
+
+            let total: Int
+            if buf[1] == 0x01 {
+                // 5.0 frame: need at least 4 bytes for declared_len field
+                guard buf.count >= 4 else { break }
+                let declaredLen = Int(buf[2]) | (Int(buf[3]) << 8)
+                total = 8 + declaredLen
+            } else {
+                // 4.0 frame
+                let length = Int(buf[1]) | (Int(buf[2]) << 8)
+                total = length + 4
             }
-            if buf.count < 4 {
-                break
-            }
-            let length = Int(buf[1]) | (Int(buf[2]) << 8)
-            let total = length + 4
-            if buf.count < total {
-                break
-            }
+
+            if buf.count < total { break }
             out.append(Array(buf[0..<total]))
             buf.removeFirst(total)
         }

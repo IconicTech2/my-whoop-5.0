@@ -9,16 +9,36 @@ import WhoopStore
 @MainActor
 public final class BLEManager: NSObject, ObservableObject {
 
-    // MARK: GATT UUIDs (authoritative, from FINDINGS.md)
-    static let customService   = CBUUID(string: "61080001-8d6d-82b8-614a-1c8cb0f8dcc6")
-    static let cmdWriteChar    = CBUUID(string: "61080002-8d6d-82b8-614a-1c8cb0f8dcc6") // CMD → strap
-    static let cmdNotifyChar   = CBUUID(string: "61080003-8d6d-82b8-614a-1c8cb0f8dcc6") // responses
-    static let eventNotifyChar = CBUUID(string: "61080004-8d6d-82b8-614a-1c8cb0f8dcc6") // events
-    static let dataNotifyChar  = CBUUID(string: "61080005-8d6d-82b8-614a-1c8cb0f8dcc6") // data (frag)
+    // MARK: GATT UUIDs
+
+    // WHOOP 4.0 ("Harvard" / 6108 prefix)
+    static let customService4   = CBUUID(string: "61080001-8d6d-82b8-614a-1c8cb0f8dcc6")
+    static let cmdWriteChar4    = CBUUID(string: "61080002-8d6d-82b8-614a-1c8cb0f8dcc6")
+    static let cmdNotifyChar4   = CBUUID(string: "61080003-8d6d-82b8-614a-1c8cb0f8dcc6")
+    static let eventNotifyChar4 = CBUUID(string: "61080004-8d6d-82b8-614a-1c8cb0f8dcc6")
+    static let dataNotifyChar4  = CBUUID(string: "61080005-8d6d-82b8-614a-1c8cb0f8dcc6")
+
+    // WHOOP 5.0 ("Goose" / fd4b prefix)
+    static let customService5   = CBUUID(string: "fd4b0001-cce1-4033-93ce-002d5875f58a")
+    static let cmdWriteChar5    = CBUUID(string: "fd4b0002-cce1-4033-93ce-002d5875f58a")
+    static let cmdNotifyChar5   = CBUUID(string: "fd4b0003-cce1-4033-93ce-002d5875f58a")
+    static let eventNotifyChar5 = CBUUID(string: "fd4b0004-cce1-4033-93ce-002d5875f58a")
+    static let dataNotifyChar5  = CBUUID(string: "fd4b0005-cce1-4033-93ce-002d5875f58a")
+
+    // Convenience aliases resolved at runtime (see detectGeneration)
+    static var customService:   CBUUID { customService4 }   // used only for legacy scan path
+    var cmdWriteChar:    CBUUID { generation == .gen5 ? BLEManager.cmdWriteChar5    : BLEManager.cmdWriteChar4   }
+    var cmdNotifyChar:   CBUUID { generation == .gen5 ? BLEManager.cmdNotifyChar5   : BLEManager.cmdNotifyChar4  }
+    var eventNotifyChar: CBUUID { generation == .gen5 ? BLEManager.eventNotifyChar5 : BLEManager.eventNotifyChar4 }
+    var dataNotifyChar:  CBUUID { generation == .gen5 ? BLEManager.dataNotifyChar5  : BLEManager.dataNotifyChar4 }
+
     static let heartRateService = CBUUID(string: "180D")
     static let heartRateChar    = CBUUID(string: "2A37") // HR + R-R (works unbonded)
     static let batteryService   = CBUUID(string: "180F")
     static let batteryChar      = CBUUID(string: "2A19")
+
+    // Detected at characteristic-discovery time; drives frame building and offset logic.
+    private var generation: WhoopGeneration = .gen4
 
     static let restoreID = "com.openwhoop.ble.central"
 
@@ -128,7 +148,8 @@ public final class BLEManager: NSObject, ObservableObject {
         guard collector == nil else { return }
         guard let path = try? StorePaths.defaultDatabasePath() else { return }
         guard let store = try? await WhoopStore(path: path) else { return }
-        try? await store.upsertDevice(id: deviceId, mac: nil, name: "WHOOP 4.0")
+        let deviceName = generation == .gen5 ? "WHOOP 5.0" : "WHOOP 4.0"
+        try? await store.upsertDevice(id: deviceId, mac: nil, name: deviceName)
         // Research toggle — OFF by default. When disabled the app is decoded-only and never
         // persists raw frames. Flip "enableRawCapture" in UserDefaults to capture raw again.
         let enableRawCapture = UserDefaults.standard.bool(forKey: "enableRawCapture")
@@ -169,9 +190,9 @@ public final class BLEManager: NSObject, ObservableObject {
             log("Bluetooth not powered on (state=\(central.state.rawValue)); cannot scan yet")
             return
         }
-        log("Scanning for service \(BLEManager.customService)…")
+        log("Scanning for WHOOP 4.0 or 5.0…")
         central.scanForPeripherals(
-            withServices: [BLEManager.customService],
+            withServices: [BLEManager.customService4, BLEManager.customService5],
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
     }
@@ -229,9 +250,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Send a command to the WHOOP strap.
     /// - Parameters:
     ///   - command: The command to send.
-    ///   - payload: Command payload bytes (default `[0x00]`).
-    ///   - writeType: BLE write type; defaults to `.withoutResponse` so all existing call
-    ///     sites are unaffected. Pass `.withResponse` for acked commands (e.g. historicalDataResult).
+    ///   - payload: Command payload bytes.
+    ///     4.0 default: `[0x00]`. 5.0 sensor commands need `[1,1]`/`[1,0]` — callers supply this.
+    ///   - writeType: BLE write type; defaults to `.withoutResponse`.
     public func send(_ command: WhoopCommand, payload: [UInt8] = [0x00],
                      writeType: CBCharacteristicWriteType = .withoutResponse) {
         guard let p = peripheral, let ch = cmdCharacteristic else {
@@ -239,7 +260,9 @@ public final class BLEManager: NSObject, ObservableObject {
             return
         }
         seq = seq &+ 1
-        let frame = command.frame(seq: seq, payload: payload)
+        let frame: [UInt8] = generation == .gen5
+            ? command.frameV5(seq: seq, payload: payload)
+            : command.frame(seq: seq, payload: payload)
         p.writeValue(Data(frame), for: ch, type: writeType)
         log("→ \(command.label) payload=\(hex(payload))")
     }
@@ -310,12 +333,11 @@ public final class BLEManager: NSObject, ObservableObject {
 
     /// True when a frame is part of the historical offload (HISTORICAL_DATA=47, EVENT=48,
     /// METADATA=49, CONSOLE_LOGS=50) rather than the live stream (REALTIME_DATA=40,
-    /// REALTIME_RAW_DATA=43). The live type-43 raw flood streams continuously and unprompted on
-    /// this firmware, so the backfill idle-watchdog must NOT be re-armed by it — only by genuine
-    /// offload progress — otherwise the session can neither complete nor time out.
+    /// REALTIME_RAW_DATA=43). Handles both 4.0 (packet type at frame[4]) and 5.0 (frame[8]).
     static func isOffloadFrame(_ frame: [UInt8]) -> Bool {
-        guard frame.count > 4 else { return false }
-        switch frame[4] {
+        let typeOffset = isV5Frame(frame) ? 8 : 4
+        guard frame.count > typeOffset else { return false }
+        switch frame[typeOffset] {
         case 47, 48, 49, 50: return true   // HISTORICAL_DATA / EVENT / METADATA / CONSOLE_LOGS
         default: return false              // 40 REALTIME_DATA, 43 REALTIME_RAW_DATA (live flood)
         }
@@ -584,7 +606,8 @@ extension BLEManager: CBCentralManagerDelegate {
         state.connected = true
         log("Connected — discovering services")
         peripheral.discoverServices([
-            BLEManager.customService, BLEManager.heartRateService, BLEManager.batteryService,
+            BLEManager.customService4, BLEManager.customService5,
+            BLEManager.heartRateService, BLEManager.batteryService,
         ])
     }
 
@@ -596,6 +619,7 @@ extension BLEManager: CBCentralManagerDelegate {
         didBond = false
         clockRequested = false
         connectHandshakeDone = false
+        generation = .gen4   // reset; will be re-detected on next connect
         // Reset backfill state so the next connect starts a fresh offload.
         backfillStarted = false
         backfilling = false
@@ -651,7 +675,8 @@ extension BLEManager: CBCentralManagerDelegate {
             state.connected = true
             log("Restored CONNECTED peripheral \(p.identifier) — re-discovering services")
             p.discoverServices([
-                BLEManager.customService, BLEManager.heartRateService, BLEManager.batteryService,
+                BLEManager.customService4, BLEManager.customService5,
+                BLEManager.heartRateService, BLEManager.batteryService,
             ])
         } else {
             state.connected = false
@@ -667,10 +692,18 @@ extension BLEManager: CBPeripheralDelegate {
         guard let services = peripheral.services else { return }
         for s in services {
             switch s.uuid {
-            case BLEManager.customService:
+            case BLEManager.customService5:
+                generation = .gen5
+                log("Detected WHOOP 5.0 (fd4b service)")
                 peripheral.discoverCharacteristics(
-                    [BLEManager.cmdWriteChar, BLEManager.cmdNotifyChar,
-                     BLEManager.eventNotifyChar, BLEManager.dataNotifyChar], for: s)
+                    [BLEManager.cmdWriteChar5, BLEManager.cmdNotifyChar5,
+                     BLEManager.eventNotifyChar5, BLEManager.dataNotifyChar5], for: s)
+            case BLEManager.customService4:
+                if generation != .gen5 { generation = .gen4 }   // 5.0 wins if both appear
+                log("Detected WHOOP 4.0 (6108 service)")
+                peripheral.discoverCharacteristics(
+                    [BLEManager.cmdWriteChar4, BLEManager.cmdNotifyChar4,
+                     BLEManager.eventNotifyChar4, BLEManager.dataNotifyChar4], for: s)
             case BLEManager.heartRateService:
                 peripheral.discoverCharacteristics([BLEManager.heartRateChar], for: s)
             case BLEManager.batteryService:
@@ -686,17 +719,20 @@ extension BLEManager: CBPeripheralDelegate {
         guard let chars = service.characteristics else { return }
         for c in chars {
             switch c.uuid {
-            case BLEManager.cmdWriteChar:
+            case BLEManager.cmdWriteChar4, BLEManager.cmdWriteChar5:
                 cmdCharacteristic = c
                 // THE BONDING TRICK: one confirmed write triggers just-works bonding.
-                // GET_BATTERY_LEVEL is benign and what the Mac prototype uses.
+                // GET_BATTERY_LEVEL is benign; use the correct frame format per generation.
                 seq = seq &+ 1
-                let bondFrame = WhoopCommand.getBatteryLevel.frame(seq: seq, payload: [0x00])
-                log("Bonding: confirmed write GET_BATTERY_LEVEL to 61080002")
+                let bondFrame: [UInt8] = generation == .gen5
+                    ? WhoopCommand.getBatteryLevel.frameV5(seq: seq, payload: [0x00])
+                    : WhoopCommand.getBatteryLevel.frame(seq: seq, payload: [0x00])
+                let charLabel = generation == .gen5 ? "fd4b0002" : "61080002"
+                log("Bonding: confirmed write GET_BATTERY_LEVEL to \(charLabel)")
                 peripheral.writeValue(Data(bondFrame), for: c, type: .withResponse)
-            case BLEManager.cmdNotifyChar,
-                 BLEManager.eventNotifyChar,
-                 BLEManager.dataNotifyChar,
+            case BLEManager.cmdNotifyChar4,   BLEManager.cmdNotifyChar5,
+                 BLEManager.eventNotifyChar4, BLEManager.eventNotifyChar5,
+                 BLEManager.dataNotifyChar4,  BLEManager.dataNotifyChar5,
                  BLEManager.heartRateChar,
                  BLEManager.batteryChar:
                 peripheral.setNotifyValue(true, for: c)
@@ -728,12 +764,21 @@ extension BLEManager: CBPeripheralDelegate {
         connectHandshakeDone = true
         backfillStarted = true
 
-        // WHOOP-faithful connect lifecycle: hello → set RTC,
-        // then offload. Hello is NOT strictly required to serve — verified on this strap via the Mac
-        // ground-truth test: plain SEND_HISTORICAL_DATA serves type-47 with no hello and no high-freq-sync
-        // (PHASE A = 50 records; PHASE B high-freq = 0). We still exchange hello to mirror WHOOP exactly.
-        send(.getHelloHarvard)
-        send(.getAdvertisingNameHarvard)
+        // WHOOP-faithful connect lifecycle: hello → set RTC, then offload.
+        // 5.0: CLIENT_HELLO (cmd 145, fixed payload [0x01]) must be sent first.
+        // 4.0: getHelloHarvard (cmd 35) + getAdvertisingNameHarvard (cmd 76).
+        if generation == .gen5 {
+            guard let p = peripheral, let ch = cmdCharacteristic else { return }
+            seq = seq &+ 1
+            // CLIENT_HELLO always uses seq=1 per goose reference; use our rolling seq here
+            // so we don't collide with the bond-write seq. The strap accepts any seq.
+            let helloFrame = WhoopCommand.getHello.frameV5(seq: seq, payload: [0x01])
+            p.writeValue(Data(helloFrame), for: ch, type: .withoutResponse)
+            log("→ CLIENT_HELLO (cmd 145) [5.0]")
+        } else {
+            send(.getHelloHarvard)
+            send(.getAdvertisingNameHarvard)
+        }
         send(.setClock, payload: BLEManager.setClockPayload())
         if clockRef == nil && !clockRequested {
             clockRequested = true
@@ -767,11 +812,13 @@ extension BLEManager: CBPeripheralDelegate {
     }
 
     /// Newest plausible-unix marker in a GET_DATA_RANGE COMMAND_RESPONSE = the strap's newest stored
-    /// record. Mirrors re/diagnose_biometrics.py: scan u32 LE words in the response body (data starts at
-    /// frame[7], after [type,seq,cmd]), keep those in the unix range, return the max. nil if none.
+    /// record. Scans u32 LE words in the response body. Body starts at:
+    ///   4.0: frame[7]  (after [AA][len lo][len hi][crc8][type][seq][cmd])
+    ///   5.0: frame[11] (after [AA][01][dl lo][dl hi][00][01][crc16 lo][crc16 hi][type][seq][cmd])
     static func dataRangeNewestUnix(from frame: [UInt8]) -> Int? {
-        guard frame.count > 7 else { return nil }
-        let body = Array(frame[7...]); var newest: Int? = nil; var i = 0
+        let bodyOffset = isV5Frame(frame) ? 11 : 7
+        guard frame.count > bodyOffset else { return nil }
+        let body = Array(frame[bodyOffset...]); var newest: Int? = nil; var i = 0
         while i + 4 <= body.count {
             let w = Int(body[i]) | Int(body[i+1]) << 8 | Int(body[i+2]) << 16 | Int(body[i+3]) << 24
             if w >= 1_700_000_000 && w <= 1_900_000_000 { newest = max(newest ?? 0, w) }
@@ -791,13 +838,16 @@ extension BLEManager: CBPeripheralDelegate {
             parseStandardHR(bytes)
         case BLEManager.batteryChar:
             if let pct = bytes.first { state.setBattery(Double(pct)) } // 0x2A19 = percent
-        case BLEManager.dataNotifyChar,
-             BLEManager.cmdNotifyChar,
-             BLEManager.eventNotifyChar:
+        case BLEManager.dataNotifyChar4,  BLEManager.dataNotifyChar5,
+             BLEManager.cmdNotifyChar4,   BLEManager.cmdNotifyChar5,
+             BLEManager.eventNotifyChar4, BLEManager.eventNotifyChar5:
             // Reassemble (no-op for already-complete frames) then route each complete frame.
             for frame in reassembler.feed(bytes) {
                 router.handle(frame: frame)                       // UI (always)
-                if frame.count > 6, frame[6] == WhoopCommand.getDataRange.rawValue,
+                // GET_DATA_RANGE response: cmd byte is at frame[6] (4.0) or frame[10] (5.0)
+                let cmdOffset = isV5Frame(frame) ? 10 : 6
+                if frame.count > cmdOffset,
+                   frame[cmdOffset] == WhoopCommand.getDataRange.rawValue,
                    let newest = BLEManager.dataRangeNewestUnix(from: frame) {
                     strapNewestTs = newest                        // feeds the liveness watchdog
                 }
